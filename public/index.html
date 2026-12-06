@@ -34,7 +34,7 @@
     .muted { color:var(--muted); font-size:12px; }
     .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:12px; }
     .tabs button.on { background:var(--accent); color:var(--ink); border-color:transparent; }
-    svg { width:100%; height:280px; }
+    svg { width:100%; height:auto; display:block; }
     table { width:100%; border-collapse:collapse; font-size:12px; font-family:"IBM Plex Mono",monospace; }
     td { padding:4px 0; border-bottom:1px solid var(--line); }
   </style>
@@ -106,10 +106,16 @@
       const detail = document.getElementById("detail");
       if (!st || !last || !prev) { detail.innerHTML = ""; return; }
       const chg = last.close - prev.close;
+      const foreign5 = st.bars.slice(-5).reduce((sum, b) => sum + b.foreignNet, 0);
       detail.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:end;gap:12px">
           <div><div class="code">${st.code}</div><h2 style="margin:0">${st.name}</h2></div>
           <div style="text-align:right"><div class="px ${chg>=0?"up":"down"}">${money(last.close)}</div><div class="${chg>=0?"up":"down"}">${signed(chg)}　${signed(chg/prev.close*100)}%</div></div>
+        </div>
+        <div class="grid" style="margin-top:12px">
+          <div class="card"><div class="muted">成交量</div><div>${last.volume.toLocaleString("zh-TW")} 張</div></div>
+          <div class="card"><div class="muted">外資 5 日</div><div class="${foreign5>=0?"up":"down"}">${signed(foreign5,0)} 張</div></div>
+          <div class="card"><div class="muted">KD</div><div>${last.k.toFixed(0)} / ${last.d.toFixed(0)}</div></div>
         </div>
         <div class="tabs">
           <button class="ghost ${tab==="chart"?"on":""}" data-tab="chart">走勢</button>
@@ -125,22 +131,47 @@
     }
 
     function chart(bars) {
-      const view = bars.slice(-80);
-      const W = 800, H = 320, L = 8, R = 64, T = 8, PH = 210;
+      const view = bars.slice(-90);
+      const W = 800, H = 360, L = 8, R = 62, T = 8, PH = 228, VT = 252, VH = 96;
       let min = Infinity, max = -Infinity;
-      view.forEach((b) => { min = Math.min(min, b.low); max = Math.max(max, b.high); });
-      const span = (max - min) || 1; min -= span * .04; max += span * .04;
-      const y = (p) => T + ((max - p) / (max - min)) * PH;
+      view.forEach((b) => {
+        min = Math.min(min, b.low, b.ma20 ?? b.low, b.ma60 ?? b.low);
+        max = Math.max(max, b.high, b.ma20 ?? b.high, b.ma60 ?? b.high);
+      });
+      const span = (max - min) || 1;
+      min -= span * 0.04;
+      max += span * 0.04;
       const slot = (W - L - R) / view.length;
-      const body = view.map((b, i) => {
+      const y = (p) => T + ((max - p) / (max - min)) * PH;
+      const maxVol = Math.max(...view.map((b) => b.volume), 1);
+      const ticks = [0, 1, 2, 3].map((i) => {
+        const p = max - ((max - min) * i) / 3;
+        const yy = y(p);
+        return `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${W - R + 6}" y="${yy + 4}" fill="var(--muted)" font-size="12" font-family="IBM Plex Mono, monospace">${money(p)}</text>`;
+      }).join("");
+      const line = (key) => {
+        let d = "";
+        view.forEach((b, i) => {
+          const v = b[key];
+          if (v == null) return;
+          const x = L + slot * i + slot / 2;
+          d += `${d ? "L" : "M"}${x.toFixed(1)},${y(v).toFixed(1)}`;
+        });
+        return d;
+      };
+      const bodies = view.map((b, i) => {
         const x = L + slot * i + slot / 2;
         const color = b.close >= b.open ? "var(--up)" : "var(--down)";
-        const top = y(Math.max(b.open, b.close)), bot = y(Math.min(b.open, b.close));
-        const w = Math.max(2, slot * .64);
-        return `<line x1="${x}" x2="${x}" y1="${y(b.high)}" y2="${y(b.low)}" stroke="${color}"/><rect x="${x-w/2}" y="${top}" width="${w}" height="${Math.max(1, bot-top)}" fill="${color}"/>`;
+        const top = y(Math.max(b.open, b.close));
+        const bot = y(Math.min(b.open, b.close));
+        const w = Math.max(2, slot * 0.64);
+        const volH = (b.volume / maxVol) * (VH - 4);
+        return `<line x1="${x}" x2="${x}" y1="${y(b.high)}" y2="${y(b.low)}" stroke="${color}"/><rect x="${x - w / 2}" y="${top}" width="${w}" height="${Math.max(1, bot - top)}" fill="${color}"/><rect x="${L + slot * i + slot * 0.18}" y="${VT + VH - volH}" width="${w}" height="${volH}" fill="${color}" opacity="0.75"/>`;
       }).join("");
       const last = view.at(-1);
-      return `<div class="muted">${last.date}　開 ${money(last.open)}　高 ${money(last.high)}　低 ${money(last.low)}　收 ${money(last.close)}　量 ${last.volume.toLocaleString("zh-TW")} 張</div><svg viewBox="0 0 ${W} ${H}">${body}</svg>`;
+      return `<div class="muted">${last.date}　開 ${money(last.open)}　高 ${money(last.high)}　低 ${money(last.low)}　收 ${money(last.close)}　量 ${last.volume.toLocaleString("zh-TW")} 張</div>
+        <div class="muted"><span style="color:var(--accent)">MA5</span>　MA20　MA60　下面是成交量</div>
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="日K、均線與成交量">${ticks}${bodies}<path d="${line("ma60")}" fill="none" stroke="var(--muted)" stroke-width="1.2"/><path d="${line("ma20")}" fill="none" stroke="var(--fg)" stroke-width="1.2"/><path d="${line("ma5")}" fill="none" stroke="var(--accent)" stroke-width="1.6"/></svg>`;
     }
 
     function chips(bars) {
