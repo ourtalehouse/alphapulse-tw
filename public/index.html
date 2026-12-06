@@ -34,7 +34,8 @@
     .muted { color:var(--muted); font-size:12px; }
     .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:12px; }
     .tabs button.on { background:var(--accent); color:var(--ink); border-color:transparent; }
-    svg { width:100%; height:auto; display:block; }
+    .chartbox { position: relative; }
+    .tip { position: absolute; left: 8px; top: 8px; z-index: 2; max-width: 240px; background: rgba(20,28,38,.94); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-family: "IBM Plex Mono", monospace; font-size: 11px; line-height: 1.45; pointer-events: none; }
     table { width:100%; border-collapse:collapse; font-size:12px; font-family:"IBM Plex Mono",monospace; }
     td { padding:4px 0; border-bottom:1px solid var(--line); }
   </style>
@@ -125,7 +126,7 @@
         <div id="panel" style="margin-top:12px"></div>`;
       detail.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); });
       const panel = document.getElementById("panel");
-      if (tab === "chart") panel.innerHTML = chart(st.bars);
+      if (tab === "chart") { panel.innerHTML = chart(st.bars); bindChart(); }
       if (tab === "chip") panel.innerHTML = chips(st.bars);
       if (tab === "test") panel.innerHTML = backtest(st.bars);
     }
@@ -179,10 +180,93 @@
       }).join("");
       const last = view.at(-1);
       const latest = signals(bars).at(-1);
+      const kdH = 132, kdTop = 8, kdBot = 16;
+      const yk = (v) => kdTop + ((100 - v) / 100) * (kdH - kdTop - kdBot);
+      const kdLine = (key) => {
+        let d = "";
+        view.forEach((b, i) => {
+          const x = L + slot * i + slot / 2;
+          d += `${d ? "L" : "M"}${x.toFixed(1)},${yk(b[key]).toFixed(1)}`;
+        });
+        return d;
+      };
+      const crosses = view.flatMap((b, i) => {
+        const prev = bars[bars.indexOf(b) - 1];
+        if (!prev || !(prev.k <= prev.d && b.k > b.d)) return [];
+        const x = L + slot * i + slot / 2;
+        return `<circle cx="${x}" cy="${yk(b.k)}" r="3.5" fill="#e6b325"/>`;
+      }).join("");
+      const levels = [20, 50, 80].map((level) => `<line x1="${L}" x2="${W - R}" y1="${yk(level)}" y2="${yk(level)}" stroke="var(--line)" ${level === 50 ? "" : 'stroke-dasharray="4 3"'} /><text x="${W - R + 8}" y="${yk(level) + 4}" fill="var(--muted)" font-size="11" font-family="IBM Plex Mono, monospace">${level}</text>`).join("");
+      chartView = view;
+      chartGeom = { W, H, L, R, T, PH, slot, min, max, y };
       return `<div class="muted">${last.date}　開 ${money(last.open)}　高 ${money(last.high)}　低 ${money(last.low)}　收 ${money(last.close)}　量 ${last.volume.toLocaleString("zh-TW")} 張</div>
         <div class="muted"><span style="color:var(--accent)">MA5</span>　MA20　MA60　<span class="up">B 買</span>　<span class="down">S 賣</span>　${latest ? `最近 ${latest.date.slice(5)} ${latest.side}` : "這段沒有訊號"}</div>
-        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="日K、均線、成交量與買賣訊號">${ticks}${bodies}<path d="${line("ma60")}" fill="none" stroke="var(--muted)" stroke-width="1.2"/><path d="${line("ma20")}" fill="none" stroke="var(--fg)" stroke-width="1.2"/><path d="${line("ma5")}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>${tags}</svg>
-        <p class="muted">B：站上 20 日線、法人買、K 大於 D。S：停利 12%、停損 6%，或 5 日線跌破 20 日線。不是投資建議。</p>`;
+        <div class="chartbox">
+          <div id="tip" class="tip" hidden></div>
+          <svg id="px" viewBox="0 0 ${W} ${H}" role="img" aria-label="日K與十字游標" style="touch-action:none">${ticks}${bodies}<path d="${line("ma60")}" fill="none" stroke="var(--muted)" stroke-width="1.2"/><path d="${line("ma20")}" fill="none" stroke="var(--fg)" stroke-width="1.2"/><path d="${line("ma5")}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>${tags}
+            <g id="cross" style="display:none">
+              <line id="vx" y1="${T}" y2="${VT + VH}" stroke="var(--muted)" stroke-dasharray="3 3"/>
+              <line id="hy" x1="${L}" x2="${W - R}" stroke="var(--muted)" stroke-dasharray="3 3"/>
+              <rect id="badge" x="${W - R + 4}" width="54" height="16" rx="3" fill="var(--accent)"/>
+              <text id="badge-t" x="${W - R + 8}" fill="var(--ink)" font-size="11" font-family="IBM Plex Mono, monospace"></text>
+            </g>
+          </svg>
+        </div>
+        <div class="muted" id="kdhead" style="margin-top:8px">KD 隨機指標 (9,3,3)　<span style="color:#e6b325">K ${last.k.toFixed(1)}</span>　<span style="color:#3ec6e0">D ${last.d.toFixed(1)}</span>　<span class="${last.k >= last.d ? "up" : "down"}">${last.k >= last.d ? "多頭排列（K > D）" : "空頭排列（K < D）"}</span>　80 超買 / 20 超賣　黃點是黃金交叉</div>
+        <svg viewBox="0 0 ${W} ${kdH}" role="img" aria-label="KD 隨機指標">${levels}<path d="${kdLine("d")}" fill="none" stroke="#3ec6e0" stroke-width="1.4"/><path d="${kdLine("k")}" fill="none" stroke="#e6b325" stroke-width="1.6"/>${crosses}<line id="kdx" y1="${kdTop}" y2="${kdH - kdBot}" stroke="var(--muted)" stroke-dasharray="3 3" style="display:none"/></svg>
+        <p class="muted">在圖上滑動可看日期、價格和 KD。B：站上 20 日線、法人買、K 大於 D。S：停利 12%、停損 6%，或 5 日線跌破 20 日線。不是投資建議。</p>`;
+    }
+
+    let chartView = null;
+    let chartGeom = null;
+
+    function bindChart() {
+      const svg = document.getElementById("px");
+      const tip = document.getElementById("tip");
+      const cross = document.getElementById("cross");
+      const kdx = document.getElementById("kdx");
+      if (!svg || !chartView || !chartGeom) return;
+      const g = chartGeom;
+      const hide = () => {
+        cross.style.display = "none";
+        tip.hidden = true;
+        if (kdx) kdx.style.display = "none";
+      };
+      const move = (ev) => {
+        const point = ev.clientX == null ? ev.touches?.[0] : ev;
+        if (!point) return;
+        const rect = svg.getBoundingClientRect();
+        const x = ((point.clientX - rect.left) / rect.width) * g.W;
+        const y = ((point.clientY - rect.top) / rect.height) * g.H;
+        const i = Math.floor((x - g.L) / g.slot);
+        if (i < 0 || i >= chartView.length) return hide();
+        const b = chartView[i];
+        const prev = chartView[i - 1];
+        const yClamped = Math.min(Math.max(y, g.T), g.T + g.PH);
+        const price = g.max - ((yClamped - g.T) / g.PH) * (g.max - g.min);
+        const cx = g.L + g.slot * i + g.slot / 2;
+        const hy = g.y(price);
+        cross.style.display = "";
+        document.getElementById("vx").setAttribute("x1", cx);
+        document.getElementById("vx").setAttribute("x2", cx);
+        document.getElementById("hy").setAttribute("y1", hy);
+        document.getElementById("hy").setAttribute("y2", hy);
+        document.getElementById("badge").setAttribute("y", hy - 8);
+        const label = document.getElementById("badge-t");
+        label.setAttribute("y", hy + 4);
+        label.textContent = money(price);
+        tip.hidden = false;
+        tip.innerHTML = `${b.date}${prev ? `　${signed(b.close - prev.close)}` : ""}<br>收 ${money(b.close)}　游標 ${money(price)}<br>開 ${money(b.open)}　高 ${money(b.high)}　低 ${money(b.low)}<br>量 ${b.volume.toLocaleString("zh-TW")} 張<br>K ${b.k.toFixed(1)}　D ${b.d.toFixed(1)}`;
+        if (kdx) {
+          const kx = g.L + g.slot * i + g.slot / 2;
+          kdx.setAttribute("x1", kx);
+          kdx.setAttribute("x2", kx);
+          kdx.style.display = "";
+        }
+      };
+      svg.addEventListener("pointermove", move);
+      svg.addEventListener("pointerdown", move);
+      svg.addEventListener("pointerleave", hide);
     }
 
     function signals(bars) {
