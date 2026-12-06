@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0c1218" />
+  <title>AlphaPulse TW</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;600&display=swap" />
+  <style>
+    :root { --ink:#0c1218; --panel:#141c26; --panel2:#1b2633; --line:#2c3b4c; --fg:#e7eef6; --muted:#8ea0b5; --accent:#4c8dff; --up:#ef4b4b; --down:#1fa971; }
+    html[data-tape="intl"] { --up:#1fa971; --down:#ef4b4b; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--ink); color:var(--fg); font-family:"Noto Sans TC",sans-serif; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    header { position: sticky; top: 0; z-index: 2; display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--line); background:rgba(12,18,24,.95); }
+    h1 { font-size:14px; margin:0; }
+    .sub { color:var(--muted); font-size:12px; }
+    .mark { width:32px; height:32px; border-radius:8px; background:var(--accent); color:var(--ink); display:grid; place-items:center; font-family:"IBM Plex Mono",monospace; font-weight:600; }
+    main { max-width:960px; margin:0 auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; }
+    .row { display:flex; gap:8px; }
+    input, select { height:44px; border-radius:8px; border:1px solid var(--line); background:var(--panel); padding:0 12px; }
+    input { flex:1; min-width:0; }
+    button.primary { height:44px; border:0; border-radius:8px; background:var(--accent); color:var(--ink); padding:0 12px; }
+    button.ghost { height:44px; border-radius:8px; border:1px solid var(--line); background:var(--panel); padding:0 12px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    @media (min-width:900px) { .grid { grid-template-columns:1fr 1fr 1fr; } }
+    .stock { text-align:left; width:100%; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; }
+    .stock.on { border-color:var(--accent); background:var(--panel2); }
+    .code { color:var(--accent); font-family:"IBM Plex Mono",monospace; font-size:12px; }
+    .px { font-family:"IBM Plex Mono",monospace; font-size:22px; font-weight:600; margin-top:8px; }
+    .up { color:var(--up); } .down { color:var(--down); }
+    .muted { color:var(--muted); font-size:12px; }
+    .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:12px; }
+    .tabs button.on { background:var(--accent); color:var(--ink); border-color:transparent; }
+    svg { width:100%; height:280px; }
+    table { width:100%; border-collapse:collapse; font-size:12px; font-family:"IBM Plex Mono",monospace; }
+    td { padding:4px 0; border-bottom:1px solid var(--line); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="mark">α</div>
+    <div style="margin-right:auto">
+      <h1>AlphaPulse TW</h1>
+      <div class="sub">真實日 K · 每天對齊</div>
+    </div>
+    <button class="ghost" id="tape" type="button">台股紅漲</button>
+    <button class="primary" id="reload" type="button">更新</button>
+  </header>
+  <main>
+    <section class="card" id="status">載入 FinMind…</section>
+    <form class="row" id="add">
+      <input id="draft" placeholder="加入股號，例如 2881" autocapitalize="characters" />
+      <button class="ghost" type="submit">加入</button>
+    </form>
+    <div class="grid" id="list"></div>
+    <section class="card" id="detail"></section>
+  </main>
+  <script>
+    const KEY = "alphapulse.watchlist";
+    const DEFAULTS = ["2330","2317","2454","2382","2603","0050"];
+    let symbols = JSON.parse(localStorage.getItem(KEY) || "null") || DEFAULTS;
+    let tape = localStorage.getItem("alphapulse.tape") === "intl" ? "intl" : "tw";
+    let payload = null;
+    let selected = symbols[0];
+    let tab = "chart";
+    document.documentElement.dataset.tape = tape;
+
+    const money = (n) => n.toLocaleString("zh-TW", { maximumFractionDigits: n >= 1000 ? 1 : 2, minimumFractionDigits: n >= 1000 ? 0 : 2 });
+    const signed = (n, d=2) => (n > 0 ? "+" : "") + n.toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+    async function load(force) {
+      document.getElementById("reload").disabled = true;
+      try {
+        const q = new URLSearchParams({ symbols: symbols.join(","), force: force ? "1" : "0" });
+        const res = await fetch("/api/market?" + q);
+        payload = await res.json();
+        if (!payload.stocks?.some((s) => s.code === selected && s.bars?.length)) {
+          selected = payload.stocks?.find((s) => s.bars?.length > 1)?.code || selected;
+        }
+        render();
+      } catch (err) {
+        document.getElementById("status").textContent = "連線失敗，請再按更新。";
+      } finally {
+        document.getElementById("reload").disabled = false;
+      }
+    }
+
+    function render() {
+      const synced = payload?.ok && payload.newest >= payload.expectedSession;
+      document.getElementById("status").innerHTML = `<div>${payload?.message || ""}</div><p class="muted">${synced ? "最近一個交易日已經到齊。" : "新交易日公布後，這頁開著會再抓。"}來源是 ${payload?.source || "FinMind"}，不是逐筆。完全關掉時不會在背景更新。</p>`;
+      document.getElementById("tape").textContent = tape === "tw" ? "台股紅漲" : "國際綠漲";
+      document.getElementById("list").innerHTML = (payload?.stocks || []).map((s) => {
+        const a = s.bars?.at(-1), b = s.bars?.at(-2);
+        const chg = a && b ? a.close - b.close : 0;
+        return `<button class="stock ${s.code === selected ? "on" : ""}" data-code="${s.code}">
+          <div style="display:flex;justify-content:space-between"><span class="code">${s.code}</span><span>${s.name}</span></div>
+          ${a ? `<div class="px ${chg >= 0 ? "up" : "down"}">${money(a.close)}</div><div class="muted"><span class="${chg >= 0 ? "up" : "down"}">${signed(chg)}（${signed(chg / b.close * 100)}%）</span> ${a.date.slice(5)}</div>` : `<div class="muted">${s.error || "沒有資料"}</div>`}
+        </button>`;
+      }).join("");
+      document.querySelectorAll(".stock").forEach((el) => el.onclick = () => { selected = el.dataset.code; render(); });
+      const st = payload?.stocks?.find((s) => s.code === selected);
+      const last = st?.bars?.at(-1), prev = st?.bars?.at(-2);
+      const detail = document.getElementById("detail");
+      if (!st || !last || !prev) { detail.innerHTML = ""; return; }
+      const chg = last.close - prev.close;
+      detail.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:end;gap:12px">
+          <div><div class="code">${st.code}</div><h2 style="margin:0">${st.name}</h2></div>
+          <div style="text-align:right"><div class="px ${chg>=0?"up":"down"}">${money(last.close)}</div><div class="${chg>=0?"up":"down"}">${signed(chg)}　${signed(chg/prev.close*100)}%</div></div>
+        </div>
+        <div class="tabs">
+          <button class="ghost ${tab==="chart"?"on":""}" data-tab="chart">走勢</button>
+          <button class="ghost ${tab==="chip"?"on":""}" data-tab="chip">籌碼</button>
+          <button class="ghost ${tab==="test"?"on":""}" data-tab="test">回測</button>
+        </div>
+        <div id="panel" style="margin-top:12px"></div>`;
+      detail.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); });
+      const panel = document.getElementById("panel");
+      if (tab === "chart") panel.innerHTML = chart(st.bars);
+      if (tab === "chip") panel.innerHTML = chips(st.bars);
+      if (tab === "test") panel.innerHTML = backtest(st.bars);
+    }
+
+    function chart(bars) {
+      const view = bars.slice(-80);
+      const W = 800, H = 320, L = 8, R = 64, T = 8, PH = 210;
+      let min = Infinity, max = -Infinity;
+      view.forEach((b) => { min = Math.min(min, b.low); max = Math.max(max, b.high); });
+      const span = (max - min) || 1; min -= span * .04; max += span * .04;
+      const y = (p) => T + ((max - p) / (max - min)) * PH;
+      const slot = (W - L - R) / view.length;
+      const body = view.map((b, i) => {
+        const x = L + slot * i + slot / 2;
+        const color = b.close >= b.open ? "var(--up)" : "var(--down)";
+        const top = y(Math.max(b.open, b.close)), bot = y(Math.min(b.open, b.close));
+        const w = Math.max(2, slot * .64);
+        return `<line x1="${x}" x2="${x}" y1="${y(b.high)}" y2="${y(b.low)}" stroke="${color}"/><rect x="${x-w/2}" y="${top}" width="${w}" height="${Math.max(1, bot-top)}" fill="${color}"/>`;
+      }).join("");
+      const last = view.at(-1);
+      return `<div class="muted">${last.date}　開 ${money(last.open)}　高 ${money(last.high)}　低 ${money(last.low)}　收 ${money(last.close)}　量 ${last.volume.toLocaleString("zh-TW")} 張</div><svg viewBox="0 0 ${W} ${H}">${body}</svg>`;
+    }
+
+    function chips(bars) {
+      const rows = bars.slice(-12);
+      return `<table>${rows.map((b) => `<tr><td>${b.date.slice(5)}</td><td class="${b.foreignNet>=0?"up":"down"}">外資 ${signed(b.foreignNet,0)}</td><td class="${b.trustNet>=0?"up":"down"}">投信 ${signed(b.trustNet,0)}</td><td class="${b.dealerNet>=0?"up":"down"}">自營 ${signed(b.dealerNet,0)}</td></tr>`).join("")}</table>`;
+    }
+
+    function backtest(bars) {
+      let cash = 1_000_000, shares = 0, entry = 0, entryI = -1, trades = [], peak = cash, mdd = 0;
+      const ma = (i, p) => { if (i < p - 1) return null; let s = 0; for (let j = i - p + 1; j <= i; j++) s += bars[j].close; return s / p; };
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i], s = ma(i, 5), l = ma(i, 20), ps = i ? ma(i - 1, 5) : null, pl = i ? ma(i - 1, 20) : null;
+        if (shares && i > entryI) {
+          const ret = (b.close - entry) / entry;
+          const dead = ps != null && pl != null && s != null && l != null && ps >= pl && s < l;
+          if (ret >= .12 || ret <= -.06 || dead || i === bars.length - 1) { cash += shares * b.close * (1 - .001425 - .003); trades.push(ret); shares = 0; }
+        }
+        if (!shares && i >= 20 && i < bars.length - 2 && l && b.close > l && (b.foreignNet > 0 || b.trustNet > 0) && b.k > b.d) {
+          const afford = Math.floor(cash / (b.close * 1.001425));
+          const lot = afford >= 1000 ? Math.floor(afford / 1000) * 1000 : afford;
+          if (lot >= 1) { cash -= lot * b.close * 1.001425; shares = lot; entry = b.close; entryI = i; }
+        }
+        const mark = cash + shares * b.close; peak = Math.max(peak, mark); mdd = Math.min(mdd, (mark - peak) / peak);
+      }
+      const end = cash + shares * bars.at(-1).close;
+      const ret = (end - 1_000_000) / 1_000_000 * 100;
+      const hold = (bars.at(-1).close - bars[0].close) / bars[0].close * 100;
+      const wins = trades.filter((t) => t > 0).length;
+      return `<div class="grid">
+        <div class="card"><div class="muted">策略報酬</div><div class="${ret>=0?"up":"down"}">${signed(ret,1)}%</div></div>
+        <div class="card"><div class="muted">買進持有</div><div class="${hold>=0?"up":"down"}">${signed(hold,1)}%</div></div>
+        <div class="card"><div class="muted">勝率</div><div>${trades.length ? Math.round(wins / trades.length * 100) : 0}%　${trades.length} 筆</div></div>
+        <div class="card"><div class="muted">最大回撤</div><div class="down">${(mdd*100).toFixed(1)}%</div></div>
+      </div><p class="muted">條件是站上 20 日線且法人買、K 大於 D。停利 12%、停損 6%。高價股買不起一張時用零股。這不是獲利保證。</p>`;
+    }
+
+    document.getElementById("tape").onclick = () => {
+      tape = tape === "tw" ? "intl" : "tw";
+      localStorage.setItem("alphapulse.tape", tape);
+      document.documentElement.dataset.tape = tape;
+      render();
+    };
+    document.getElementById("reload").onclick = () => load(true);
+    document.getElementById("add").onsubmit = (e) => {
+      e.preventDefault();
+      const code = document.getElementById("draft").value.trim().toUpperCase();
+      document.getElementById("draft").value = "";
+      if (!/^[0-9A-Z]{3,8}$/.test(code) || symbols.includes(code) || symbols.length >= 8) return;
+      symbols = [...symbols, code];
+      localStorage.setItem(KEY, JSON.stringify(symbols));
+      selected = code;
+      load(true);
+    };
+    setInterval(() => {
+      if (document.visibilityState === "hidden" || !payload) return;
+      const hour = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", hour: "2-digit", hourCycle: "h23" }).format(new Date());
+      if (payload.newest < payload.expectedSession && Date.now() - Date.parse(payload.fetchedAt) > 10 * 60 * 1000) load(false);
+      if (+hour >= 16 && payload.newest < new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" })) load(false);
+    }, 60_000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(false); });
+    load(false);
+  </script>
+</body>
+</html>
