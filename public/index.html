@@ -132,7 +132,7 @@
 
     function chart(bars) {
       const view = bars.slice(-90);
-      const W = 800, H = 360, L = 8, R = 62, T = 8, PH = 228, VT = 252, VH = 96;
+      const W = 800, H = 360, L = 8, R = 62, T = 18, PH = 218, VT = 252, VH = 96;
       let min = Infinity, max = -Infinity;
       view.forEach((b) => {
         min = Math.min(min, b.low, b.ma20 ?? b.low, b.ma60 ?? b.low);
@@ -168,10 +168,41 @@
         const volH = (b.volume / maxVol) * (VH - 4);
         return `<line x1="${x}" x2="${x}" y1="${y(b.high)}" y2="${y(b.low)}" stroke="${color}"/><rect x="${x - w / 2}" y="${top}" width="${w}" height="${Math.max(1, bot - top)}" fill="${color}"/><rect x="${L + slot * i + slot * 0.18}" y="${VT + VH - volH}" width="${w}" height="${volH}" fill="${color}" opacity="0.75"/>`;
       }).join("");
+      const marked = signals(bars).filter((s) => view.some((b) => b.date === s.date));
+      const tags = marked.map((s) => {
+        const i = view.findIndex((b) => b.date === s.date);
+        const b = view[i];
+        const x = L + slot * i + slot / 2;
+        const buy = s.side === "B";
+        const yy = buy ? Math.min(VT - 6, y(b.low) + 14) : Math.max(T + 2, y(b.high) - 4);
+        return `<text x="${x}" y="${yy}" text-anchor="middle" fill="${buy ? "var(--up)" : "var(--down)"}" font-size="13" font-family="IBM Plex Mono, monospace" font-weight="700">${s.side}</text>`;
+      }).join("");
       const last = view.at(-1);
+      const latest = signals(bars).at(-1);
       return `<div class="muted">${last.date}　開 ${money(last.open)}　高 ${money(last.high)}　低 ${money(last.low)}　收 ${money(last.close)}　量 ${last.volume.toLocaleString("zh-TW")} 張</div>
-        <div class="muted"><span style="color:var(--accent)">MA5</span>　MA20　MA60　下面是成交量</div>
-        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="日K、均線與成交量">${ticks}${bodies}<path d="${line("ma60")}" fill="none" stroke="var(--muted)" stroke-width="1.2"/><path d="${line("ma20")}" fill="none" stroke="var(--fg)" stroke-width="1.2"/><path d="${line("ma5")}" fill="none" stroke="var(--accent)" stroke-width="1.6"/></svg>`;
+        <div class="muted"><span style="color:var(--accent)">MA5</span>　MA20　MA60　<span class="up">B 買</span>　<span class="down">S 賣</span>　${latest ? `最近 ${latest.date.slice(5)} ${latest.side}` : "這段沒有訊號"}</div>
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="日K、均線、成交量與買賣訊號">${ticks}${bodies}<path d="${line("ma60")}" fill="none" stroke="var(--muted)" stroke-width="1.2"/><path d="${line("ma20")}" fill="none" stroke="var(--fg)" stroke-width="1.2"/><path d="${line("ma5")}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>${tags}</svg>
+        <p class="muted">B：站上 20 日線、法人買、K 大於 D。S：停利 12%、停損 6%，或 5 日線跌破 20 日線。不是投資建議。</p>`;
+    }
+
+    function signals(bars) {
+      const out = [];
+      let held = false, entry = 0, entryI = -1;
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i], prev = bars[i - 1];
+        if (held && i > entryI) {
+          const ret = (b.close - entry) / entry;
+          const dead = prev?.ma5 != null && prev.ma20 != null && b.ma5 != null && b.ma20 != null && prev.ma5 >= prev.ma20 && b.ma5 < b.ma20;
+          if (ret >= 0.12 || ret <= -0.06 || dead) { out.push({ date: b.date, side: "S" }); held = false; }
+        }
+        if (!held && i >= 20 && b.ma20 != null && b.close > b.ma20 && (b.foreignNet > 0 || b.trustNet > 0) && b.k > b.d) {
+          out.push({ date: b.date, side: "B" });
+          held = true;
+          entry = b.close;
+          entryI = i;
+        }
+      }
+      return out;
     }
 
     function chips(bars) {
